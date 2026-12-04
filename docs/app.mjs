@@ -171,7 +171,22 @@ function reuseTripDialog(){
 function boardOutfitDialog(garmentIds){
  const selected=garmentIds.map(id=>state.wardrobe.find(g=>g.id===id)).filter(Boolean);if(!selected.length||selected.length>30){toast('每套请选择 1–30 件装备。');return;}
  showModal('把这套，留给下次。',`<form id="board-outfit-form"><div class="saved-selection">${selected.map(g=>`<div>${garmentVisual(g)}<span>${esc(g.name)}</span></div>`).join('')}</div><div class="field"><label for="board-outfit-name">搭配名称</label><input id="board-outfit-name" name="name" maxlength="120" placeholder="比如：周末绿色那套" required></div><label class="inline-field"><input type="checkbox" name="pack" checked>同时加入「${esc(getActiveTrip(state).name)}」清单</label><p class="form-note">保存这 ${selected.length} 件的摆放位置、大小与角度。加入清单后，仍需实际装包再勾选。</p><button class="primary full-button" type="submit">存好这套</button></form>`);
- $('#board-outfit-form').addEventListener('submit',event=>{event.preventDefault();const f=new FormData(event.currentTarget);let next=saveBoardOutfit(state,{name:f.get('name').trim(),garmentIds});if(next===state){toast(state.outfits.length>=200?'搭配已达上限，请先整理已有搭配。':'没有可保存的装备，请重新选择。');return;}let packed=false;if(f.has('pack')){const withItems=addOutfitToTrip(next,next.outfits.at(-1).id);packed=withItems!==next;next=withItems;}if(save(next,packed?'搭配与布局已保存，装备已加入待核对清单。':f.has('pack')?'搭配已保存；本次清单已满，未能加入装备。':'搭配与布局已保存。')){closeModal();if(packed){filter='pending';packingStage='pack';setTab('packing');}}});
+ $('#board-outfit-form').addEventListener('submit',event=>{
+  event.preventDefault();
+  const f=new FormData(event.currentTarget);
+  let next=saveBoardOutfit(state,{name:f.get('name').trim(),garmentIds});
+  if(next===state){toast(state.outfits.length>=200?'搭配已达上限，请先整理已有搭配。':'没有可保存的装备，请重新选择。');return;}
+  let packed=false,message='搭配与布局已保存。';
+  if(f.has('pack')){
+   const outfit=next.outfits.at(-1),withItems=addOutfitToTrip(next,outfit.id);
+   packed=withItems!==next;
+   // No change also means every selected garment was already on the list.
+   const alreadyIncluded=!packed&&outfit.garmentIds.every(id=>getActiveTrip(next).items.some(item=>item.wardrobeId===id&&item.status!=='skip'));
+   message=packed?'搭配与布局已保存，装备已加入待核对清单。':alreadyIncluded?'搭配与布局已保存；装备已在本次清单，原有装包状态保留。':'搭配已保存；本次清单已满，未能加入装备。';
+   next=withItems;
+  }
+  if(save(next,message)){closeModal();if(packed){filter='pending';packingStage='pack';setTab('packing');}}
+ });
 }
 function tripDialog(){showModal('下一次，去滑雪。',`<form id="trip-form"><div class="field"><label for="trip-name">给这次出发起个名字</label><input id="trip-name" name="name" maxlength="60" value="周末去滑雪" required></div><div class="field"><label for="trip-sport">这次滑什么</label><select name="sport" id="trip-sport"><option value="snowboard">单板</option><option value="ski">双板</option><option value="both" selected>单板 + 双板</option></select></div><label class="inline-field"><input name="overnight" type="checkbox">需要过夜，加上换洗与洗漱用品</label><label class="inline-field"><input name="camera" type="checkbox">带 Insta360，加入拍摄基础包与检查项</label><p class="form-note">每次出发都从未勾选的清单开始。设为每次提醒的装备会自动带上，衣橱和搭配保留。</p><div class="form-actions"><button class="primary" type="submit">开始整理 ${icon('arrow',17)}</button></div></form>`);$('#trip-form').addEventListener('submit',event=>{event.preventDefault();const data=new FormData(event.currentTarget);if(state.trips.length>=100){toast('行程已达上限，请先导出备份。');return;}const next=clone();const trip=createTrip({name:data.get('name').trim(),sport:data.get('sport'),overnight:data.has('overnight'),camera:data.has('camera')},state.customTemplates);next.trips.push(trip);next.activeTripId=trip.id;if(save(next,'新清单准备好了，每件都重新核对。')){filter='pending';packingStage='pack';closeModal();setTab('packing');}});}
 function catalogDialog(){
