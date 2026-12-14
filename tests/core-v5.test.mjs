@@ -56,8 +56,32 @@ test('修改数量可显式记住现有模板，新行程应用最新数量且�
   assert.equal(core.createTrip({},remembered.customTemplates).items.find(i=>i.templateKey==='energy-gel').qty,6);
   const temporary=core.updateItemQty(remembered,'packed',7);
   assert.equal(temporary.customTemplates[0].qty,6);
+  assert.equal(core.isItemRemembered(temporary,'packed'),false);
+  const reopened=core.updateItemQty(temporary,'packed',7,{remember:core.isItemRemembered(temporary,'packed')});
+  assert.equal(core.createTrip({},reopened.customTemplates).items.find(i=>i.templateKey==='energy-gel').qty,6);
+  assert.equal(core.isItemRemembered(core.updateItemQty(reopened,'packed',6),'packed'),true);
   assert.deepEqual(state,before);
   assert.equal(core.validateState(remembered),true);
+});
+
+test('单板行程手动记住双板同名物品，各自保留默认数量',()=>{
+  const state=fixture();
+  const ski=core.updateItemQty(state,'rental',2,{remember:true});
+  const trip=core.createTrip({sport:'snowboard'},ski.customTemplates);
+  const current=core.addCustomItem({...ski,trips:[...ski.trips,trip],activeTripId:trip.id},
+    {name:'雪杖',category:'自定义',qty:2},false);
+  const id=core.getActiveTrip(current).items.find(i=>i.name==='雪杖').id;
+  assert.equal(core.isItemRemembered(current,id),false);
+  const saved=core.updateItemQty(current,id,3,{remember:true});
+  assert.equal(core.isItemRemembered(saved,id),true);
+  assert.deepEqual(saved.customTemplates[0],ski.customTemplates[0]);
+  const next=(sport,source)=>core.createTrip({sport},source.customTemplates).items.filter(i=>i.name==='雪杖').map(i=>i.qty);
+  assert.deepEqual(next('ski',saved),[2]);
+  assert.deepEqual(next('snowboard',saved),[3]);
+  const changed=core.updateItemQty({...saved,activeTripId:state.activeTripId},'rental',4,{remember:true});
+  assert.deepEqual(next('ski',changed),[4]);
+  assert.deepEqual(next('snowboard',changed),[3]);
+  assert.equal(core.validateState(changed),true);
 });
 
 test('记住已有数量可创建模板，实物只修改本次数量而不创建通用模板',()=>{

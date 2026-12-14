@@ -97,19 +97,31 @@ export function duplicateTrip(state,{name,keepSkipped=true,keepRental=true}={}) 
       status:item.status==='skip' && keepSkipped ? 'skip' : item.status==='rental' && keepRental ? 'rental' : 'pending'}))};
   return {...state,trips:[...state.trips,trip],activeTripId:trip.id};
 }
+function reminderSport(trip,item) {
+  return item.modes?.length===1 ? item.modes[0] : trip.sport;
+}
 function rememberItem(state,item) {
   if (!item || item.source==='wardrobe') return state;
+  const sport=reminderSport(getActiveTrip(state),item);
   const matches=state.customTemplates.filter(template=>matchesEntry(template,item));
-  if (matches.length) {
-    if (matches.every(template=>template.qty===item.qty)) return state;
-    return {...state,customTemplates:state.customTemplates.map(template=>matchesEntry(template,item) ? {...template,qty:item.qty} : template)};
+  const applicable=matches.filter(template=>matchesSport(template,sport));
+  if (applicable.length) {
+    if (applicable.every(template=>template.qty===item.qty)) return state;
+    return {...state,customTemplates:state.customTemplates.map(template=>applicable.includes(template) ? {...template,qty:item.qty} : template)};
   }
   if (state.customTemplates.length>=300) return state;
-  return {...state,customTemplates:[...state.customTemplates,{...itemFromTemplate(item,item.source),id:uid('template')}]};
+  // A manual entry sharing another sport's name needs its own scoped default.
+  const saved=itemFromTemplate(item,item.source);
+  if (matches.length && !saved.modes) saved.modes=[sport];
+  return {...state,customTemplates:[...state.customTemplates,{...saved,id:uid('template')}]};
 }
 export function isItemRemembered(state,itemId) {
-  const item=getActiveTrip(state)?.items.find(entry=>entry.id===itemId);
-  return Boolean(item && item.source!=='wardrobe' && state.customTemplates.some(template=>matchesEntry(template,item)));
+  const trip=getActiveTrip(state);
+  const item=trip?.items.find(entry=>entry.id===itemId);
+  if (!item || item.source==='wardrobe') return false;
+  // Match the first applicable template, just as a fresh trip does.
+  const sport=reminderSport(trip,item);
+  return state.customTemplates.find(template=>matchesSport(template,sport) && matchesEntry(template,item))?.qty===item.qty;
 }
 export function addCatalogItems(state,keys,{remember=false}={}) {
   const trip=getActiveTrip(state);
@@ -195,19 +207,27 @@ export function addGarmentsToTrip(state,garmentIds) {
   const garments=[...new Set(garmentIds)].map(id=>wardrobe.get(id)).filter(Boolean);
   if (!garments.length) return state;
   const existingGarments=new Set(trip.items.map(item=>item.wardrobeId));
-  if (trip.items.length+garments.filter(garment=>!existingGarments.has(garment.id)).length>600) return state;
-  const slots = new Set(garments.map(g=>g.category));
+  const additions=garments.filter(garment=>!existingGarments.has(garment.id));
+  if (trip.items.length+additions.length>600) return state;
+  // Only new rows can replace generic units. Re-selecting or restoring an
+  // existing wardrobe row must not reduce the remaining quantity again.
+  const replacements=new Map();
+  for (const {category} of additions) replacements.set(category,(replacements.get(category)||0)+1);
   const selectedGarments = new Set(garments.map(g=>g.id));
   let changed=false;
   // Adding never silently removes another real garment or a confirmed packed item.
   const items = trip.items.map(item=>{
     if (selectedGarments.has(item.wardrobeId) && item.status==='skip') {changed=true;return {...item,status:'pending'};}
     const slot=item.slot || GEAR_CATALOG.find(entry=>entry.key===item.templateKey)?.slot;
-    if (item.source==='template' && slots.has(slot) && !READY.has(item.status) && item.status!=='skip') {changed=true;return {...item,status:'skip'};}
+    const available=replacements.get(slot);
+    if (item.source==='template' && available && !READY.has(item.status) && item.status!=='skip') {
+      changed=true;
+      replacements.set(slot,Math.max(0,available-item.qty));
+      return available>=item.qty ? {...item,status:'skip'} : {...item,qty:item.qty-available};
+    }
     return item;
   });
-  for (const garment of garments) {
-    if (existingGarments.has(garment.id)) continue;
+  for (const garment of additions) {
     changed=true;
     items.push({id:uid('item'),name:garment.name,category:EQUIPMENT_CATEGORIES[garment.category] || '穿戴',slot:garment.category,qty:1,status:'pending',source:'wardrobe',wardrobeId:garment.id});
   }

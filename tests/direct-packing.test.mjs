@@ -9,6 +9,48 @@ const owned=(id,wardrobeId,status)=>({id,name:id,category:'穿戴',wardrobeId,st
 const fixture=()=>({version:1,activeTripId:'trip',trips:[{id:'trip',name:'本次',sport:'both',overnight:false,createdAt:'2026-11-13T00:00:00.000Z',items:[generic('generic-jacket','jacket'),generic('packed-pants','pants','packed'),generic('rental-helmet','helmet','rental')]}],wardrobe:[garment('jacket','jacket'),garment('pants','pants'),garment('helmet','helmet'),garment('skis','skis')],outfits:[],customTemplates:[]});
 function add(state,ids){assert.equal(typeof core.addGarmentsToTrip,'function');return core.addGarmentsToTrip(state,ids);}
 
+test('多日行程加入单品和搭配只抵掉新增件数，不重复扣减，沿用与默认数量分开',()=>{
+ const state=fixture();
+ state.wardrobe.push(...['red','blue','white'].map(id=>garment(id,'base')));
+ state.outfits.push({id:'pair',name:'两件打底',garmentIds:['red','blue']});
+ state.trips[0].overnight=true;
+ state.trips[0].items=[{...generic('top','base'),templateKey:'base-top',qty:3,packingLocation:'luggage'}];
+ const original=core.updateItemQty(state,'top',3,{remember:true});
+ const before=copy(original);
+ const first=add(original,['red','red']);
+ const top=value=>core.getActiveTrip(value).items.find(i=>i.templateKey==='base-top');
+ assert.deepEqual(top(first),{...top(original),qty:2});
+ assert.equal(core.isItemRemembered(first,'top'),false);
+ assert.equal(add(first,['red']),first);
+ const red=core.getActiveTrip(first).items.find(i=>i.wardrobeId==='red');
+ const restored=add(core.setItemStatus(first,red.id,'skip'),['red']);
+ assert.deepEqual(top(restored),top(first));
+ const pair=core.addOutfitToTrip(restored,'pair');
+ assert.deepEqual(top(pair),{...top(original),qty:1});
+ assert.equal(core.addOutfitToTrip(pair,'pair'),pair);
+ assert.equal(top(add(pair,['white'])).status,'skip');
+ const reused=core.duplicateTrip(JSON.parse(JSON.stringify(first)));
+ assert.equal(top(reused).qty,2);
+ assert.equal(top(reused).status,'pending');
+ assert.deepEqual(reused.trips[0],first.trips[0]);
+ assert.equal(core.createTrip({},reused.customTemplates).items.find(i=>i.templateKey==='base-top').qty,3);
+ assert.equal(core.validateState(reused),true);
+ assert.deepEqual(original,before);
+});
+
+test('同类实物按件分配一次，保护已备项、租借余量与旧清单的位置',()=>{
+ const state=fixture();
+ state.wardrobe.push(garment('spare','helmet'));
+ const rental={...generic('rental','helmet','rental'),qty:3,packingLocation:'backpack'};
+ delete rental.slot;
+ rental.templateKey='helmet';
+ const ready=generic('done','helmet','wearing'), other=generic('other','helmet');
+ state.trips[0].items=[ready,rental,other];
+ const result=add(state,['helmet','spare','spare']);
+ assert.deepEqual(result.trips[0].items.slice(0,3),[ready,{...rental,qty:1},other]);
+ assert.equal(core.validateState(result),true);
+});
+
 test('单品直接加入当前行程，去重未知 ID 并替代未装通用品，不创建搭配',()=>{
  const state=fixture(),before=copy(state);
  const result=add(state,['jacket','jacket','missing','helmet','pants','skis']);

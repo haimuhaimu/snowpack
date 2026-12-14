@@ -4,7 +4,7 @@ import {mountSyncUI} from './sync-ui.mjs?v=sync-v1';
 import {SYNC_ENDPOINT} from './sync-config.mjs?v=sync-v1';
 import {icon} from './icons.mjs?v=alpine-v7.1';
 import {openScenarioDialog} from './scenarios-ui.mjs?v=packing-arrival-v1';
-import { CATEGORIES, COLORS, STATUS_LABELS, uid, createInitialState, createTrip, getActiveTrip, setItemStatus, updateItemQty, updateItemLocation, PACKING_LOCATIONS, addCustomItem, addGarmentsToTrip, addOutfitToTrip, suggestOutfits, validateState, GEAR_GROUPS, GEAR_CATALOG, getCatalogItems, catalogItemInTrip, addCatalogItems, addBoardPiece, addAllWardrobeToBoard, removeGarment, duplicateTrip, isItemRemembered, saveBoardOutfit, loadOutfitBoard } from './core.mjs?v=packing-v2';
+import { CATEGORIES, COLORS, STATUS_LABELS, uid, createInitialState, createTrip, getActiveTrip, setItemStatus, updateItemQty, updateItemLocation, PACKING_LOCATIONS, addCustomItem, addGarmentsToTrip, addOutfitToTrip, suggestOutfits, validateState, GEAR_GROUPS, GEAR_CATALOG, getCatalogItems, catalogItemInTrip, addCatalogItems, addBoardPiece, addAllWardrobeToBoard, removeGarment, duplicateTrip, isItemRemembered, saveBoardOutfit, loadOutfitBoard } from './core.mjs?v=trip-quantities-v1';
 import {renderBoard,mountBoard,requestBoardFit} from './board.mjs?v=packing-v2';
 import {createBoardHistory,recordBoardChange,travelBoardHistory,makeStatusUndo,undoItemStatus} from './history.mjs?v=alpine-v7.1';
 import {getTripReadiness,packingAdditions,packingViewFor} from './journey.mjs?v=packing-arrival-v1';
@@ -104,8 +104,9 @@ function pageHead(kicker,title,desc,action,label,i='plus'){return `<div class="p
 function renderPacking(){
   const trip=getActiveTrip(state),readiness=getTripReadiness(trip),{gear,checks}=readiness;
   const isChecks=packingStage==='checks',isRental=packingStage==='rental';
-  const scoped=trip.items.filter(item=>isChecks?item.category==='出发检查':item.category!=='出发检查'&&(!isRental||item.status==='rental'));
-  const visible=isRental?scoped:scoped.filter(item=>filter==='all'||(filter==='pending'?(item.status==='pending'||item.status==='rental'):['packed','wearing'].includes(item.status)));
+  const scoped=isRental ? readiness.rentals : trip.items.filter(item=>(item.category==='出发检查')===isChecks);
+  const pending=isChecks ? readiness.checksToDo : readiness.pendingGear;
+  const visible=isRental || filter==='all' ? scoped : filter==='pending' ? pending : scoped.filter(item=>['packed','wearing'].includes(item.status));
   const byBag=packingStage==='pack'&&packingGrouping==='bag';
   const groupFor=item=>byBag?(PACKING_LOCATIONS[item.packingLocation]||PACKING_LOCATIONS.unassigned):item.category;
   const grouped=new Map();for(const item of visible){const key=groupFor(item);if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(item);}
@@ -115,7 +116,7 @@ function renderPacking(){
   const summary=allChecked?'本次清单已核对':!gear.pending&&!checks.pending&&gear.rental?`还有 ${gear.rental} 项装备需到场领取`:gear.total+checks.total?`${gear.pending} 项待装 · ${checks.pending} 项待检查`:gear.skipped+checks.skipped?'当前项目均已跳过':'先添加本次需要的装备与检查';
   const stageName=isChecks?'出发检查':isRental?'到场待取':'装备清单';
   const stageHelp=isChecks?'出发前逐项核对，检查完成后再勾选。':isRental?'实际取到装备后再勾选，未领取仍计入待准备。':'放好一件，再勾选一件。';
-  const filters=[['pending',isChecks?'待检查':'还没带齐'],['all','全部'],['ready',isChecks?'已确认':'已备好']];
+  const filters=[['pending',isChecks?'待检查':'待装'],['all','全部'],['ready',isChecks?'已确认':'已备好']];
   return `${packingFocus?`<header class="packing-focus-header"><div class="packing-focus-top"><div class="packing-focus-title"><span>${icon('bag',19)}专注装包</span><h1>${esc(trip.name)}</h1></div><div class="packing-focus-actions"><button class="text-button" data-action="toggle-focus">退出专注</button><button class="icon-button" data-action="packing-more" aria-label="更多清单操作">${icon('more',20)}</button></div></div><p class="packing-focus-status" role="status">${allChecked?`${icon('check',16)}本次清单已核对`:`<strong>${gear.pending}</strong> 待装<span>·</span><strong>${checks.pending}</strong> 待检查<span>·</span><strong>${gear.rental}</strong> 待领取`}</p></header>`:`<div class="page-head packing-head"><div><h1>装好，再出发。</h1></div><button class="primary" data-action="toggle-focus">${icon('bag',19)}专注装包</button></div>`}
   <div class="pack-layout"><aside class="trip-column"><div class="trip-card compact-trip"><div class="trip-mountain" aria-hidden="true">${icon('mountain',70)}</div>
     <div class="trip-top"><button class="trip-switch" data-action="trips" aria-label="切换行程"><strong class="trip-name">${esc(trip.name)}</strong>${icon('down',17)}</button><div class="trip-entry-actions"><button class="text-button reuse-trip" data-action="reuse-trip">${icon('refresh',15)}沿用</button><button class="text-button reuse-trip" data-action="new-trip">${icon('plus',15)}新出发</button></div></div>
@@ -123,23 +124,30 @@ function renderPacking(){
     <div class="readiness-summary" aria-label="本次准备情况"><div><span>装备已备</span><strong>${gear.ready}<small> / ${gear.total}</small></strong></div><div><span>检查已确认</span><strong>${checks.ready}<small> / ${checks.total}</small></strong></div><div><span>到场待取</span><strong>${gear.rental}<small> 项</small></strong></div></div>
     <div class="readiness-progress progress-track" role="progressbar" aria-label="装备准备进度，不含出发检查" aria-valuenow="${progress}" aria-valuemin="0" aria-valuemax="100" aria-valuetext="${gear.ready} 项装备已备，共 ${gear.total} 项，其中 ${gear.rental} 项到场待取"><i style="width:${progress}%"></i></div><p class="readiness-note ${allChecked?'complete':''}">${summary}${gear.skipped||checks.skipped?`<span>${[gear.skipped?gear.skipped+' 项不带':'',checks.skipped?checks.skipped+' 项不查':''].filter(Boolean).join(' · ')}</span>`:''}</p>
   </div><div class="sidebar-note"><strong>放好一件，勾选一件。</strong>右侧「···」可改数量、标记穿身上或租借。<br>沿用这份清单，下一次就不用重新选。</div></aside>
-  <section aria-label="${stageName}"><div class="packing-stages" role="group" aria-label="核对阶段">${[['pack','装包',gear.pending+gear.rental],['checks','出发检查',checks.pending],['rental','到场待取',gear.rental]].map(([id,label,count])=>`<button type="button" class="packing-stage ${packingStage===id?'active':''}" data-packing-stage="${id}" aria-pressed="${packingStage===id}" aria-controls="packing-items">${icon({pack:'bag',checks:'ticket',rental:'mountain'}[id],16)}${label}<span aria-label="${count} 项待核对">${count}</span></button>`).join('')}</div><div class="packing-tools"><div class="packing-view-bar"><p class="packing-stage-help">${stageHelp}</p>${packingStage==='pack'?`<div class="packing-grouping" role="group" aria-label="装备分组方式">${[['category','按类别'],['bag','按包']].map(([id,label])=>`<button type="button" data-packing-grouping="${id}" aria-pressed="${packingGrouping===id}" class="${packingGrouping===id?'active':''}">${label}</button>`).join('')}</div>`:''}</div><div class="packing-controls"><div class="list-toolbar">${isRental?`<p class="rental-queue-count">${gear.rental} 项待领取</p>`:`<div class="filters" aria-label="筛选${stageName}">${filters.map(([id,label])=>`<button class="filter ${filter===id?'active':''}" data-filter="${id}" aria-pressed="${filter===id}">${label}</button>`).join('')}</div>`}<button class="add-item" data-action="add-item">${icon('plus',16)}${isChecks?'加检查':'加装备'}</button></div><div class="packing-links"><button class="text-button" data-action="scenarios">${icon('route',16)}场景补齐</button><button class="text-button" data-action="catalog">${icon('bag',16)}装备库</button><button class="text-button" data-action="reset">${icon('refresh',14)}重新核对</button></div></div></div>
+  <section aria-label="${stageName}"><div class="packing-stages" role="group" aria-label="核对阶段">${[['pack','装包',gear.pending],['checks','出发检查',checks.pending],['rental','到场待取',gear.rental]].map(([id,label,count])=>`<button type="button" class="packing-stage ${packingStage===id?'active':''}" data-packing-stage="${id}" aria-pressed="${packingStage===id}" aria-controls="packing-items">${icon({pack:'bag',checks:'ticket',rental:'mountain'}[id],16)}${label}<span aria-label="${count} 项待核对">${count}</span></button>`).join('')}</div><div class="packing-tools"><div class="packing-view-bar"><p class="packing-stage-help">${stageHelp}</p>${packingStage==='pack'?`<div class="packing-grouping" role="group" aria-label="装备分组方式">${[['category','按类别'],['bag','按包']].map(([id,label])=>`<button type="button" data-packing-grouping="${id}" aria-pressed="${packingGrouping===id}" class="${packingGrouping===id?'active':''}">${label}</button>`).join('')}</div>`:''}</div><div class="packing-controls"><div class="list-toolbar">${isRental?`<p class="rental-queue-count">${gear.rental} 项待领取</p>`:`<div class="filters" aria-label="筛选${stageName}">${filters.map(([id,label])=>`<button class="filter ${filter===id?'active':''}" data-filter="${id}" aria-pressed="${filter===id}">${label}</button>`).join('')}</div>`}<button class="add-item" data-action="add-item">${icon('plus',16)}${isChecks?'加检查':'加装备'}</button></div><div class="packing-links"><button class="text-button" data-action="scenarios">${icon('route',16)}场景补齐</button><button class="text-button" data-action="catalog">${icon('bag',16)}装备库</button><button class="text-button" data-action="reset">${icon('refresh',14)}重新核对</button></div></div></div>
   <div id="packing-items">${groups.length?groups.map((group,index)=>`<section class="gear-group"><div class="group-head"><span class="group-symbol" aria-hidden="true">${icon(groupIcon(group),18)}</span><span class="group-number">${String(index+1).padStart(2,'0')}</span><h2>${esc(group)}</h2><small>${grouped.get(group).length} 项</small></div><div class="gear-list">${grouped.get(group).map(renderItem).join('')}</div></section>`).join(''):renderPackingEmpty(readiness,scoped,allChecked)}</div>
   <p class="list-foot">${icon('shield',13)}记录先保存在本机，右上角可连接设备同步或导出备份。此清单适用于雪场内滑行。</p></section></div>`;
 }
 function renderPackingEmpty({gear,checks},scoped,allChecked){
   let title,description,action='';
+  const remaining=[
+    gear.pending && `${gear.pending} 项待装`,
+    checks.pending && `${checks.pending} 项出发检查待确认`,
+    gear.rental && `${gear.rental} 项到场待取`,
+  ].filter(Boolean).join('、');
   if(packingStage==='rental'){
-    title='暂无到场待取的装备';description=allChecked?'本次清单已核对，可回「装包」查看已备装备。':'租借的装备可在「装包」中通过右侧「···」标记。';
+    title='暂无到场待取的装备';
+    description=allChecked?'本次清单已核对，可回「装包」查看已备装备。':
+      (remaining?`还有 ${remaining}。`:'')+'租借的装备可在「装包」中通过右侧「···」标记。';
   }else if(packingStage==='checks'){
     if(!scoped.length){title='还没有加入出发检查';description='从装备库选入本次需要核对的项目。';action='<button class="secondary" data-action="catalog">去装备库添加检查</button>';}
     else if(filter==='ready'){title='还没有确认的检查';description='完成实际检查后再勾选，可切换「待检查」继续。';}
     else if(!checks.total){title='本次检查均已标记不查';description='可切换「全部」，恢复本次需要的检查项。';}
-    else{title='本次检查已确认';description=gear.pending||gear.rental?`还有 ${gear.pending} 项待装、${gear.rental} 项到场待取。`:'本次清单已核对，可切换「全部」再检查一次。';}
+    else{title='本次检查已确认';description=remaining?`还有 ${remaining}。`:'本次清单已核对，可切换「全部」再检查一次。';}
   }else if(!scoped.length){title='还没有加入装备';description='添加本次要带的装备，或从装备库中选择。';}
-  else if(filter==='ready'){title='还没有备好的装备';description='放好一件再勾选，可切换「还没带齐」继续。';}
+  else if(filter==='ready'){title='还没有备好的装备';description='放好一件再勾选，可切换「待装」继续。';}
   else if(!gear.total){title='本次装备均已标记不带';description='可切换「全部」，恢复本次需要的装备。';}
-  else{title=allChecked?'本次清单已核对':'装备已备齐';description=checks.pending?`还有 ${checks.pending} 项出发检查待确认。`:'可切换「全部」再检查一次，看看有没有误标。';}
+  else{title=allChecked?'本次清单已核对':'没有待装的装备';description=remaining?`还有 ${remaining}。`:'可切换「全部」再检查一次，看看有没有误标。';}
   return `<div class="empty-mini packing-empty">${icon(packingStage==='rental'||filter==='ready'?'bag':'check',32)}<h2>${title}</h2><p>${description}</p>${action}</div>`;
 }
 function renderItem(item){const done=['packed','wearing'].includes(item.status);const check=item.category==='出发检查';const note=(catalogByKey.get(item.templateKey)||catalogByName.get(item.name))?.note;const garment=state.wardrobe.find(g=>g.id===item.wardrobeId);const location=!check&&item.packingLocation?PACKING_LOCATIONS[item.packingLocation]:'';return `<div class="gear-row ${done?'done':''} ${item.status==='skip'?'skip':''}"><button class="gear-check" data-toggle="${esc(item.id)}" role="checkbox" aria-checked="${done}" aria-label="${esc(item.name)}，${done?(check?'改为待检查':'改为待装'):item.status==='skip'?'恢复此项':check?'实际检查后标记已确认':item.status==='rental'?'实际取到后标记已备好':'标记已装包'}"><span class="check-mark">${done?icon('check',16):item.status==='skip'?'<span>−</span>':''}</span></button>${garment?.photo?`<img loading="lazy" decoding="async" class="mini-photo" src="${garment.cutout||garment.photo}" alt="">`:''}<div class="gear-copy"><p class="gear-name">${esc(item.name)}</p><p class="gear-sub">${location?`${esc(location)} · `:''}${item.qty>1?`数量 ${item.qty} · `:''}${item.status==='rental'&&!check?'实际取到装备后再勾选':check?(note?esc(note):'实际检查后再打勾'):item.source==='wardrobe'?'来自我的衣橱':item.source==='custom'&&!item.templateKey?'自定义装备':note?esc(note):'放进包里再打勾'}</p></div><span class="status-tag ${item.status}">${check?(done?'已确认':item.status==='skip'?'本次不查':'待检查'):STATUS_LABELS[item.status]}</span><button class="row-more" data-item-menu="${esc(item.id)}" aria-label="${esc(item.name)}的状态和数量${check?'':'及收纳位置'}">${icon('more',18)}</button></div>`;}
@@ -207,6 +215,18 @@ function revealItem(tripId,id){
     row.scrollIntoView({block:'center',behavior:'instant'});
   }
   return view.stage;
+}
+function resetPacking(){
+  if(modal.open)closeModal();
+  if(!confirm('重新核对当前行程？已装包和穿身上的装备恢复待装，已确认的出发检查也会重置；到场待取、本次不带和其他行程保留。'))return;
+  const saved=changeTrip(trip=>{
+    for(const item of trip.items)if(['packed','wearing'].includes(item.status))item.status='pending';
+  },'已重置，请重新核对装备与出发检查。');
+  if(!saved)return;
+  const trip=getActiveTrip(state);
+  const {pendingGear,checksToDo,rentals}=getTripReadiness(trip);
+  const first=pendingGear[0] ?? checksToDo[0] ?? rentals[0];
+  if(first)revealItem(trip.id,first.id);
 }
 function showAdditions(tripId,result,requested){
   if(!result){toast('已记住提醒设置，原清单保留。');return;}
@@ -323,7 +343,7 @@ document.addEventListener('click',event=>{
  if(d.removeTemplate){const next=clone();next.customTemplates=next.customTemplates.filter(t=>t.id!==d.removeTemplate);if(save(next,'以后不再自动加入，已有行程保留。'))dataDialog();return;}
  const actions={sync:()=>syncUI?.open(),'toggle-focus':togglePackingFocus,'packing-more':packingMoreDialog,
  'new-trip':tripDialog,'reuse-trip':reuseTripDialog,trips:tripsDialog,catalog:catalogDialog,scenarios:()=>openScenarioDialog({getState:()=>state,showModal,closeModal,save,esc,getResult:additionResult,onApplied:showAdditions}),'add-item':addItemDialog,'add-garment':()=>garmentDialog(),'build-outfit':buildOutfitDialog,data:dataDialog,
- reset:()=>{if(modal.open)closeModal();if(confirm('重新核对当前行程？已装包和穿身上的装备恢复待装，已确认的出发检查也会重置；到场待取、本次不带和其他行程保留。'))changeTrip(trip=>trip.items.forEach(item=>{if(['packed','wearing'].includes(item.status))item.status='pending';}),'已重置，请重新核对装备与出发检查。');},
+ reset:resetPacking,
  export:()=>{download(damagedRaw||JSON.stringify(state,null,2),`雪前-备份-${new Date().toLocaleDateString('sv-SE')}.json`);toast('已发起导出，请保存在文件中。');},
  import:()=>$('#import-file').click(),
  'recover-empty':()=>{if(confirm('请确认已导出原记录。这会清空当前浏览器的旧记录并重新开始。')){try{const next=createInitialState();const serialized=JSON.stringify(next);localStorage.setItem(KEY,serialized);lastLocalRaw=serialized;storageProblem='';damagedRaw='';state=next;cloudSync?.schedule();packingStage='pack';filter='pending';closeModal();render();}catch{toast('浏览器仍不允许保存，请更换浏览器。');}}},
