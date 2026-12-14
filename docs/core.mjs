@@ -200,6 +200,20 @@ export function addCustomItem(state,{name,category,qty=1},remember=true) {
   const changed = mapCurrentTrip(state,trip=>({...trip,items:[...trip.items,item]}));
   return remember ? rememberItem(changed,item) : changed;
 }
+export function wardrobeItemDetails(garment) {
+  return {name:garment.name,category:EQUIPMENT_CATEGORIES[garment.category] || '穿戴',slot:garment.category};
+}
+
+// Refresh an existing snapshot only. Re-adding could reset a skipped item or
+// consume another generic unit; previous trips keep their own descriptions.
+export function refreshTripGarment(state,garmentId) {
+  const garment=state.wardrobe.find(g=>g.id===garmentId);
+  const row=getActiveTrip(state)?.items.find(item=>item.source==='wardrobe' && item.wardrobeId===garmentId);
+  if (!garment || !row) return state;
+  const details=wardrobeItemDetails(garment);
+  return mapCurrentTrip(state,trip=>({...trip,items:trip.items.map(item=>item===row?{...item,...details}:item)}));
+}
+
 export function addGarmentsToTrip(state,garmentIds) {
   const trip=getActiveTrip(state);
   if (!trip || !Array.isArray(garmentIds)) return state;
@@ -229,7 +243,7 @@ export function addGarmentsToTrip(state,garmentIds) {
   });
   for (const garment of additions) {
     changed=true;
-    items.push({id:uid('item'),name:garment.name,category:EQUIPMENT_CATEGORIES[garment.category] || '穿戴',slot:garment.category,qty:1,status:'pending',source:'wardrobe',wardrobeId:garment.id});
+    items.push({id:uid('item'),...wardrobeItemDetails(garment),qty:1,status:'pending',source:'wardrobe',wardrobeId:garment.id});
   }
   return changed?mapCurrentTrip(state,trip=>({...trip,items})):state;
 }
