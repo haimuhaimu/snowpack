@@ -111,6 +111,7 @@ dialog:has(#catalog-form) .modal-header{flex-shrink:0;margin-bottom:12px}dialog:
 @media(max-width:350px){.packing-stage{gap:3px;font-size:10px}.packing-stage svg{width:14px;height:14px}.packing-stage>span{min-width:15px;font-size:9px}.compact-trip .trip-meta{gap:8px}.sport-meta{gap:3px}.sport-meta svg{width:14px;height:14px}.scenario-tab{gap:4px;font-size:11px}}
 @media(max-width:600px) and (max-height:700px){.is-packing-page #app{padding-top:8px}.is-packing-page .trip-column{margin-bottom:4px}.compact-trip .trip-meta{padding-bottom:5px}.trip-mountain{top:34px}.group-symbol{width:22px;height:22px}.is-packing-page .group-head{padding-top:2px;padding-bottom:3px}}
 @media(prefers-reduced-motion:reduce){.readiness-progress i,.gear-row,.check-mark,.nav-tab{transition:none}}
+.gear-row.arrival{background:var(--selected);box-shadow:inset 3px 0 var(--accent)}
 
 @media(max-width:350px){.readiness-note>span{display:inline;margin-left:6px}}
 

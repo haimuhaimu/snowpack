@@ -2,7 +2,7 @@ import {icon} from './icons.mjs?v=alpine-v7.1';
 import {SCENARIO_BUNDLES,getScenarioItems,applyScenarioItems} from './scenarios.mjs?v=alpine-v7.1';
 import {getActiveTrip} from './core.mjs?v=alpine-v7.1';
 
-export function openScenarioDialog({getState,showModal,closeModal,save,onApplied,esc}) {
+export function openScenarioDialog({getState,showModal,closeModal,save,getResult,onApplied,esc}) {
   const trip=getActiveTrip(getState()),selections=new Map();
   let current=SCENARIO_BUNDLES[0].id;
   const findItem=(entry,items)=>items.find(item=>item.templateKey===entry.key || item.name.trim().normalize('NFKC').toLowerCase()===entry.name.trim().normalize('NFKC').toLowerCase());
@@ -38,10 +38,10 @@ export function openScenarioDialog({getState,showModal,closeModal,save,onApplied
       const fail=message=>{error.textContent=message;error.hidden=false;};
       if(active.id!==trip.id){fail('当前行程已改变，请关闭后重新选择。');return;}
       const next=applyScenarioItems(state,current,[...selected]),updated=getActiveTrip(next);
-      const changed=updated.items.filter(item=>!active.items.some(old=>old.id===item.id) || (item.status==='pending' && active.items.some(old=>old.id===item.id && old.status==='skip'))).length;
-      if(!changed){fail('未补入项目：所选项可能已经在清单中，或本次清单已满。');return;}
-      if(!save(next,`已补入或恢复 ${changed} 项${changed<selected.size?'，其余已在清单或超出容量':''}，请实际装包后核对。`)){fail('未能保存，选择仍保留。可先导出备份或减少照片后重试。');return;}
-      closeModal();onApplied();
+      const result=getResult(active,updated);
+      if(!result){fail('未补入项目：所选项可能已经在清单中，或本次清单已满。');return;}
+      if(!save(next)){fail('未能保存，选择仍保留。可先导出备份或减少照片后重试。');return;}
+      closeModal();onApplied(active.id,result,selected.size);
     });
     update();
   };
