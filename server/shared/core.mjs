@@ -253,11 +253,13 @@ function normalizedRotation(value) {
   const result=((value+180)%360+360)%360-180;
   return result===-180 && value>0 ? 180 : result;
 }
-function boardPlacement(index,total,category) {
+function boardGrid(total) {
   const columns=Math.min(total,Math.ceil(Math.sqrt(total*BOARD_SIZE.width/BOARD_SIZE.height)));
   const rows=Math.ceil(total/columns);
-  const cellWidth=(BOARD_SIZE.width-160)/columns;
-  const cellHeight=(BOARD_SIZE.height-160)/rows;
+  return {columns,rows,cellWidth:(BOARD_SIZE.width-160)/columns,cellHeight:(BOARD_SIZE.height-160)/rows};
+}
+function boardPlacement(index,total,category,grid=boardGrid(total)) {
+  const {columns,cellWidth,cellHeight}=grid;
   const [width,height]=BOARD_ITEM_SIZES[category] || BOARD_ITEM_SIZES.accessory;
   const emphasis=['jacket','pants','snowboard','skis'].includes(category) ? 1 : 0.9;
   return {
@@ -274,24 +276,37 @@ function replaceBoardPieces(state,pieces) {
   return {...state,board:{...board,pieces:normalized}};
 }
 
+function appendBoardPieces(state,garments) {
+  const pieces=orderedPieces(getBoard(state)),total=pieces.length+garments.length;
+  const grid=boardGrid(total),{columns,rows,cellWidth,cellHeight}=grid;
+  // Removing or moving a sticker leaves holes. Reserve the cells under the
+  // existing centers without changing any of the user's positions or layers.
+  const free=new Set(Array.from({length:columns*rows},(_,i)=>i));
+  for(const piece of pieces){
+    const col=clamp(Math.ceil((piece.x-80)/cellWidth)-1,0,columns-1);
+    const row=clamp(Math.ceil((piece.y-80)/cellHeight)-1,0,rows-1);
+    free.delete(row*columns+col);
+  }
+  for(const garment of garments){
+    const index=free.has(pieces.length)?pieces.length:free.values().next().value;
+    free.delete(index);
+    pieces.push({id:uid('piece'),garmentId:garment.id,...boardPlacement(index,total,garment.category,grid),z:pieces.length});
+  }
+  return replaceBoardPieces(state,pieces);
+}
+
 export function addBoardPiece(state,garmentId) {
   const garment=state.wardrobe.find(item=>item.id===garmentId);
   const board=getBoard(state);
   if (!garment || board.pieces.length>=300 || board.pieces.some(piece=>piece.garmentId===garmentId)) return state;
-  const pieces=orderedPieces(board);
-  pieces.push({id:uid('piece'),garmentId,...boardPlacement(pieces.length,pieces.length+1,garment.category),z:pieces.length});
-  return replaceBoardPieces(state,pieces);
+  return appendBoardPieces(state,[garment]);
 }
 export function addAllWardrobeToBoard(state) {
   const board=getBoard(state);
   const existing=new Set(board.pieces.map(piece=>piece.garmentId));
   const missing=state.wardrobe.filter(garment=>!existing.has(garment.id)).slice(0,300-board.pieces.length);
   if (!missing.length) return state;
-  const pieces=orderedPieces(board), total=pieces.length+missing.length;
-  for (const garment of missing) {
-    pieces.push({id:uid('piece'),garmentId:garment.id,...boardPlacement(pieces.length,total,garment.category),z:pieces.length});
-  }
-  return replaceBoardPieces(state,pieces);
+  return appendBoardPieces(state,missing);
 }
 export function updateBoardPiece(state,pieceId,patch) {
   const board=getBoard(state);
