@@ -51,6 +51,39 @@ test('全部上墙只补缺，保留已编辑贴纸的位置层级与背景',()=
   assert.equal(core.validateState(added),true);
 });
 
+test('移出第一件外套再贴回，单件和全部上墙都不盖住留在原地的外套',()=>{
+  const start=fixture();
+  start.wardrobe=start.wardrobe.slice(0,2).map(g=>({...g,category:'jacket'}));
+  const pair=core.addBoardPiece(core.addBoardPiece(start,'jacket'),'pants');
+  const one=core.removeBoardPiece(pair,pair.board.pieces[0].id);
+  const before=structuredClone(one);
+  for(const restored of [core.addBoardPiece(one,'jacket'),core.addAllWardrobeToBoard(one)]){
+    const [old,added]=restored.board.pieces;
+    assert.deepEqual(old,before.board.pieces[0]);
+    assert.equal(added.garmentId,'jacket');
+    assert.ok(Math.abs(added.x-old.x)>300*old.scale,'两件外套应能分别点选');
+    assert.deepEqual(restored.wardrobe,before.wardrobe);
+    assert.deepEqual(restored.outfits,before.outfits);
+    assert.deepEqual(restored.trips,before.trips);
+    assert.equal(core.validateState(restored),true);
+  }
+  assert.deepEqual(one,before);
+});
+
+test('一次补回多件时，避开手动移过的贴纸，也不挤在同一处',()=>{
+  const state=fixture();
+  const placed={...piece('kept','camera',0),x:1275,y:555,rotation:18};
+  state.board={background:'dark',pieces:[placed]};
+  const result=core.addAllWardrobeToBoard(state);
+  assert.deepEqual(result.board.pieces[0],placed);
+  for(const [i,p] of result.board.pieces.entries()){
+    for(const q of result.board.pieces.slice(i+1)){
+      assert.ok(Math.hypot(p.x-q.x,p.y-q.y)>200,'不应在已有贴纸中心附近堆放');
+    }
+  }
+  assert.equal(core.validateState(result),true);
+});
+
 test('拖动缩放旋转限制为画布内有效数值，不允许补丁改引用和层级',()=>{
   assert.equal(typeof core.updateBoardPiece,'function');
   const state=withBoard(), before=structuredClone(state);

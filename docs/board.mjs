@@ -1,5 +1,5 @@
 import {icon} from './icons.mjs?v=alpine-v7.1';
-import {CATEGORIES,BOARD_SIZE,BOARD_ITEM_SIZES,getBoard,addBoardPiece,addAllWardrobeToBoard,updateBoardPiece,removeBoardPiece,reorderBoardPiece,setBoardBackground,arrangeBoard} from './core.mjs?v=packing-v2';
+import {CATEGORIES,BOARD_SIZE,BOARD_ITEM_SIZES,getBoard,addBoardPiece,addAllWardrobeToBoard,updateBoardPiece,removeBoardPiece,reorderBoardPiece,setBoardBackground,arrangeBoard} from './core.mjs?v=wardrobe-v1';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icons=Object.fromEntries(['plus','minus','fit','grid','move','up','edit','close','photo','check','undo','redo','jacket','snowboard','goggles','bag','hanger','snowflake'].map(name=>[name,icon(name,18)]));
 export const pieceSize=category=>BOARD_ITEM_SIZES[category]||BOARD_ITEM_SIZES.accessory;
