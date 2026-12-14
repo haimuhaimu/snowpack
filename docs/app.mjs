@@ -56,9 +56,14 @@ function save(next, message='', options={}) {
       if(raw!==lastLocalRaw&&raw){
         const disk=JSON.parse(raw);
         if(!validateState(disk))throw Error();
-        if(options.refreshGarmentId && disk.activeTripId!==next.activeTripId){
+        if((options.refreshGarmentId || options.packingSelection) && disk.activeTripId!==next.activeTripId){
           return fail('另一窗口已切换行程，本次修改未保存。请先保留输入，关闭后核对当前行程再编辑。');
         }
+        // A stale selection may already have deducted the wrong generic item.
+        if(options.packingSelection?.some(gear=>{
+          const current=disk.wardrobe.find(g=>g.id===gear.id);
+          return !current || current.name!==gear.name || current.category!==gear.category;
+        }))return fail('另一窗口已更改所选装备，尚未保存。请关闭后核对装备，再保存搭配。');
         const base=lastLocalRaw?JSON.parse(lastLocalRaw):state;
         const merged=mergeStates(base,next,disk);
         if(!merged.state)return fail('另一窗口修改了相同内容，未覆盖任何记录。请先保留当前输入，关闭后重新核对。');
@@ -69,7 +74,13 @@ function save(next, message='', options={}) {
     catch{return fail('另一窗口的记录暂时无法核对，这次修改尚未保存。');}
   }
   // A second tab may have just packed this garment. Use the merged row and wardrobe details, then save once.
-  if(options.refreshGarmentId)next=refreshTripGarment(next,options.refreshGarmentId);
+  if(options.refreshGarmentId){
+    const refreshed=refreshTripGarment(next,options.refreshGarmentId);
+    if(refreshed===next && getActiveTrip(state).items.some(item=>item.wardrobeId===options.refreshGarmentId)){
+      return fail('另一窗口已移除装备或清单条目，未更新。请关闭后重新核对。');
+    }
+    next=refreshed;
+  }
   next=prepareBoard(next);
   saveProblem='';
   if(storageProblem)return fail('请先处理本机记录，再继续修改。');
@@ -218,7 +229,7 @@ function boardOutfitDialog(garmentIds){
    message=packed?'搭配与布局已保存，装备已加入待核对清单。':alreadyIncluded?'搭配与布局已保存；装备已在本次清单，原有装包状态保留。':'搭配已保存；本次清单已满，未能加入装备。';
    next=withItems;
   }
-  if(save(next,message,{errorForm:event.currentTarget})){closeModal();if(packed){filter='pending';packingStage='pack';setTab('packing');}}
+  if(save(next,message,{errorForm:event.currentTarget,packingSelection:f.has('pack')?selected:null})){closeModal();if(packed){filter='pending';packingStage='pack';setTab('packing');}}
  });
 }
 function showSaveError(form,message){

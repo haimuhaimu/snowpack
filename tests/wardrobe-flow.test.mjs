@@ -41,11 +41,12 @@ function open(kind,count=2,setup=state=>state){
     validateState:value=>core.validateState(structuredClone(value)),prepareBoard:value=>value,
     mergeStates:(...states)=>mergeStates(...structuredClone(states)),
     wardrobeView:'list',garmentFilter:'jacket',tab:'wardrobe',
+    filter:'pending',packingStage:'pack',setTab(){},
     $:s=>s.includes('error')?error:s.includes('edit-garment')?button:form,
     CSS:{escape:id=>id},document:{querySelector:()=>button},render(){},toast(){},
     showModal:(_,html)=>{body=html;},closeModal:()=>{closed=true;},
     categoryIcon:c=>c,esc:s=>s,garmentVisual:()=>'',colorFor:()=>({label:'黑色'}),icon:()=>'',
-    FormData:class{get(key){return fields.get(key);}getAll(){return ids;}has(){return false;}},
+    FormData:class{get(key){return fields.get(key);}getAll(){return ids;}has(key){return fields.has(key);}},
   };
   runInNewContext(source+'\n'+kind,ui);
   return {
@@ -141,6 +142,30 @@ test('另一窗口刚加入或已装好同件装备时，按保存时的清单�
     Object.assign(expected.wardrobe[0],{name:'周末那套',category:'pants'});
     Object.assign(linked(expected),{name:'周末那套',category:'穿戴',slot:'pants'});
     assert.deepEqual(f.read(),expected);
+  }
+});
+
+test('旧记录修正前另一窗口已移除装备时，阻止假成功，保留行程和输入',()=>{
+  const f=open('garmentDialog("g0")',2,state=>{
+    const next=withPackedOutfit(state);
+    linked(next).name='旧名称';
+    return next;
+  });
+  const removed=core.removeGarment(f.read(),'g0');
+  f.fields.set('name','外套0');f.fields.set('category','jacket');f.fields.set('refreshTrip','on');
+  f.external(removed);f.submit();
+  assert.equal(f.closed,false);assert.match(f.feedback,/装备/);
+  assert.deepEqual(f.read(),removed);
+});
+
+test('保存搭配前另一窗口已改名或换类时，不按过时的装备抵扣清单',()=>{
+  for(const patch of [{name:'新外套'},{category:'camera'}]){
+    const f=open('boardOutfitDialog(["g0","g1"])');
+    const updated=f.read();
+    Object.assign(updated.wardrobe[0],patch);
+    f.external(updated);f.fields.set('pack','on');f.submit();
+    assert.equal(f.closed,false);assert.match(f.feedback,/装备/);
+    assert.deepEqual(f.read(),updated);
   }
 });
 
