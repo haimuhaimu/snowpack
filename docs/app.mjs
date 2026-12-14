@@ -3,11 +3,11 @@ import {startBrowserSync} from './sync-browser.mjs?v=sync-v1';
 import {mountSyncUI} from './sync-ui.mjs?v=sync-v1';
 import {SYNC_ENDPOINT} from './sync-config.mjs?v=sync-v1';
 import {icon} from './icons.mjs?v=alpine-v7.1';
-import {openScenarioDialog} from './scenarios-ui.mjs?v=alpine-v7.1';
+import {openScenarioDialog} from './scenarios-ui.mjs?v=packing-arrival-v1';
 import { CATEGORIES, COLORS, STATUS_LABELS, uid, createInitialState, createTrip, getActiveTrip, setItemStatus, updateItemQty, updateItemLocation, PACKING_LOCATIONS, addCustomItem, addGarmentsToTrip, addOutfitToTrip, suggestOutfits, validateState, GEAR_GROUPS, GEAR_CATALOG, getCatalogItems, catalogItemInTrip, addCatalogItems, addBoardPiece, addAllWardrobeToBoard, removeGarment, duplicateTrip, isItemRemembered, saveBoardOutfit, loadOutfitBoard } from './core.mjs?v=packing-v2';
 import {renderBoard,mountBoard,requestBoardFit} from './board.mjs?v=packing-v2';
 import {createBoardHistory,recordBoardChange,travelBoardHistory,makeStatusUndo,undoItemStatus} from './history.mjs?v=alpine-v7.1';
-import {getTripReadiness} from './journey.mjs?v=alpine-v7.1';
+import {getTripReadiness,packingAdditions,packingViewFor} from './journey.mjs?v=packing-arrival-v1';
 
 const KEY = 'snowpack.personal.v1';
 const $ = (s, root = document) => root.querySelector(s);
@@ -40,8 +40,8 @@ function updateThemeButton(){const dark=document.documentElement.dataset.theme==
 $('#theme-button').addEventListener('click',()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';document.documentElement.dataset.theme=next;try{localStorage.setItem('snowpack.theme.v1',next);}catch{}updateThemeButton();});
 updateThemeButton();
 
-function toast(message,action=null) { const el=$('#toast');el.innerHTML=`<span>${esc(message)}</span>${action?'<button type="button" data-toast-undo>撤销</button>':''}`;toastAction=action;el.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>{el.classList.remove('visible');toastAction=null;},action?10000:4000); }
-$('#toast').addEventListener('click',event=>{if(event.target.closest('[data-toast-undo]')&&toastAction){const action=toastAction;toastAction=null;action();}});
+function toast(message,action=null,label='撤销') { const el=$('#toast');el.innerHTML=`<span>${esc(message)}</span>${action?`<button type="button" data-toast-action>${esc(label)}</button>`:''}`;toastAction=action;el.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>{el.classList.remove('visible');toastAction=null;el.replaceChildren();},action?10000:4000); }
+$('#toast').addEventListener('click',event=>{if(event.target.closest('[data-toast-action]')&&toastAction){const action=toastAction;toastAction=null;action();}});
 function save(next, message='', options={}) {
   if(!options.fromCloud&&!options.replaceLocal){
     try{const raw=localStorage.getItem(KEY);if(raw===null&&lastLocalRaw!==null)throw Error();if(raw!==lastLocalRaw&&raw){const disk=JSON.parse(raw);if(!validateState(disk))throw Error();{const base=lastLocalRaw?JSON.parse(lastLocalRaw):state;const merged=mergeStates(base,next,disk);if(!merged.state){toast('另一窗口修改了相同内容，未覆盖任何记录。请先保留当前输入，关闭后重新核对。');return false;}next=merged.state;options={...options,clearHistory:true};}}}
@@ -189,6 +189,37 @@ function boardOutfitDialog(garmentIds){
  });
 }
 function tripDialog(){showModal('下一次，去滑雪。',`<form id="trip-form"><div class="field"><label for="trip-name">给这次出发起个名字</label><input id="trip-name" name="name" maxlength="60" value="周末去滑雪" required></div><div class="field"><label for="trip-sport">这次滑什么</label><select name="sport" id="trip-sport"><option value="snowboard">单板</option><option value="ski">双板</option><option value="both" selected>单板 + 双板</option></select></div><label class="inline-field"><input name="overnight" type="checkbox">需要过夜，加上换洗与洗漱用品</label><label class="inline-field"><input name="camera" type="checkbox">带 Insta360，加入拍摄基础包与检查项</label><p class="form-note">每次出发都从未勾选的清单开始。设为每次提醒的装备会自动带上，衣橱和搭配保留。</p><div class="form-actions"><button class="primary" type="submit">开始整理 ${icon('arrow',17)}</button></div></form>`);$('#trip-form').addEventListener('submit',event=>{event.preventDefault();const data=new FormData(event.currentTarget);if(state.trips.length>=100){toast('行程已达上限，请先导出备份。');return;}const next=clone();const trip=createTrip({name:data.get('name').trim(),sport:data.get('sport'),overnight:data.has('overnight'),camera:data.has('camera')},state.customTemplates);next.trips.push(trip);next.activeTripId=trip.id;if(save(next,'新清单准备好了，每件都重新核对。')){filter='pending';packingStage='pack';closeModal();setTab('packing');}});}
+function additionResult(before,after){return packingAdditions(before,after,packingStage);}
+function revealItem(tripId,id){
+  const trip=getActiveTrip(state);
+  const item=trip.id===tripId && trip.items.find(row=>row.id===id);
+  if(!item){toast('当前行程已改变，请重新核对。');return;}
+  const view=packingViewFor(item);
+  packingStage=view.stage;
+  filter=view.filter;
+  setTab('packing');
+  const check=[...document.querySelectorAll('[data-toggle]')].find(el=>el.dataset.toggle===id);
+  if(check){
+    check.focus({preventScroll:true});
+    const row=check.closest('.gear-row');
+    row.classList.add('arrival');
+    check.addEventListener('blur',()=>row.classList.remove('arrival'),{once:true});
+    row.scrollIntoView({block:'center',behavior:'instant'});
+  }
+  return view.stage;
+}
+function showAdditions(tripId,result,requested){
+  if(!result){toast('已记住提醒设置，原清单保留。');return;}
+  const {first,other,gear,checks}=result;
+  const stage=revealItem(tripId,first);
+  if(!stage)return;
+  const counts=[gear && `装备 ${gear} 项`,checks && `检查 ${checks} 项`].filter(Boolean).join(' · ');
+  const missed=requested-gear-checks;
+  const message=`已补入或恢复：${counts}${missed>0?`；另有 ${missed} 项已在清单或超出容量`:''}`;
+  toast(message,other?()=>{
+    if(revealItem(tripId,other))toast(message);
+  }:null,stage==='checks'?'看装备':'看检查');
+}
 function catalogDialog(){
   const trip=getActiveTrip(state), entries=getCatalogItems(trip);
   const libraryGroups=[...GEAR_GROUPS.filter(g=>['nutrition','camera'].includes(g.id)),...GEAR_GROUPS.filter(g=>!['nutrition','camera'].includes(g.id))];
@@ -196,14 +227,32 @@ function catalogDialog(){
   const matches=(e,q)=>!q||`${e.name} ${e.category} ${e.note||''}`.toLowerCase().includes(q.toLowerCase());
   showModal('查漏补缺，按这次来。',`<form id="catalog-form"><p class="small-note">${entries.length} 项装备与出发检查。先勾选缺少的常用项；拍摄可点「选拍摄基础」，其余按本次需要添加。</p><div class="field catalog-search"><label for="gear-search">找装备</label><input id="gear-search" type="search" placeholder="搜能量胶、镜头、充电器…" autocomplete="off"></div><div class="catalog-shortcuts"><button type="button" class="category-chip" data-pick="common">选常用</button><button type="button" class="category-chip" data-pick="nutrition">选补给</button><button type="button" class="category-chip" data-pick="camera">选拍摄基础</button><button type="button" class="text-button" data-pick="clear">清空选择</button></div><div id="catalog-groups">${libraryGroups.map(g=>{
     const groupEntries=entries.filter(e=>e.group===g.id);if(!groupEntries.length)return '';
-    return `<details class="catalog-group" data-gear-group="${esc(g.id)}" ${['nutrition','camera'].includes(g.id)?'open':''}><summary><span>${esc(g.label)}</span><small>${groupEntries.length} 项</small></summary><p class="catalog-group-note">${esc(g.description)}</p>${groupEntries.map(e=>{const item=trip.items.find(i=>i.templateKey===e.key||i.name===e.name);const included=Boolean(item&&item.status!=='skip');return `<label class="catalog-option ${included?'included':''}" data-catalog-key="${esc(e.key)}"><input type="checkbox" name="gear" value="${esc(e.key)}" ${included?'disabled':''} ${selected.has(e.key)?'checked':''}><span><strong>${esc(e.name)}</strong>${e.note?`<small>${esc(e.note)}</small>`:''}</span><em>${included?'已在清单':item?.status==='skip'?'恢复待装':e.default?'默认核对':e.cameraDefault?'拍摄基础':'按需'}</em></label>`;}).join('')}</details>`;
-  }).join('')}</div><p id="catalog-empty" class="form-note" hidden>没有找到，可关闭后用「加装备」自行添加。</p><div class="catalog-footer"><p id="catalog-error" class="photo-error" role="status" hidden></p><label class="inline-field"><input type="checkbox" id="catalog-remember" name="remember" checked>以后每次也提醒我</label><button class="primary full-button" type="submit" id="catalog-submit">补进当前行程 · ${selected.size} 项</button><p class="form-note">新增项从待装开始，原来的勾选、数量与历史行程保留。</p></div></form>`);
+    return `<details class="catalog-group" data-gear-group="${esc(g.id)}" ${['nutrition','camera'].includes(g.id)?'open':''}><summary><span>${esc(g.label)}</span><small>${groupEntries.length} 项</small></summary><p class="catalog-group-note">${esc(g.description)}</p>${groupEntries.map(e=>{const item=trip.items.find(i=>i.templateKey===e.key||i.name===e.name);const included=Boolean(item&&item.status!=='skip');return `<label class="catalog-option ${included?'included':''}" data-catalog-key="${esc(e.key)}"><input type="checkbox" name="gear" value="${esc(e.key)}" ${included?'disabled':''} ${selected.has(e.key)?'checked':''}><span><strong>${esc(e.name)}</strong>${e.note?`<small>${esc(e.note)}</small>`:''}</span><em>${included?'已在清单':item?.status==='skip'?'恢复待核对':e.default?'默认核对':e.cameraDefault?'拍摄基础':'按需'}</em></label>`;}).join('')}</details>`;
+  }).join('')}</div><p id="catalog-empty" class="form-note" hidden>没有找到，可关闭后用「加装备」自行添加。</p><div class="catalog-footer"><p id="catalog-error" class="photo-error" role="status" hidden></p><label class="inline-field"><input type="checkbox" id="catalog-remember" name="remember" checked>以后每次也提醒我</label><button class="primary full-button" type="submit" id="catalog-submit">补进当前行程 · ${selected.size} 项</button><p class="form-note">新装备待装，检查项待确认，原来的勾选、数量与历史行程保留。</p></div></form>`);
   const form=$('#catalog-form');
   const update=()=>{$('#catalog-error').hidden=true;const count=selected.size;$('#catalog-submit').textContent=`补进当前行程 · ${count} 项`;$('#catalog-submit').disabled=!count;};
   form.addEventListener('change',event=>{if(event.target.name==='gear'){event.target.checked?selected.add(event.target.value):selected.delete(event.target.value);update();}});
   form.addEventListener('click',event=>{const b=event.target.closest('[data-pick]');if(!b)return;const kind=b.dataset.pick;if(kind==='clear')selected.clear();else entries.filter(e=>!catalogItemInTrip(trip,e)&&(kind==='common'?(e.default&&(!e.overnight||trip.overnight)):kind==='camera'?e.cameraDefault:e.group===kind)).forEach(e=>selected.add(e.key));form.querySelectorAll('[name="gear"]').forEach(el=>el.checked=selected.has(el.value));update();});
   $('#gear-search').addEventListener('input',event=>{const q=event.target.value.trim();let total=0;form.querySelectorAll('[data-gear-group]').forEach(group=>{let count=0;group.querySelectorAll('[data-catalog-key]').forEach(row=>{const found=matches(entries.find(e=>e.key===row.dataset.catalogKey),q);row.hidden=!found;if(found)count++;});group.hidden=!count;if(q)group.open=true;total+=count;});$('#catalog-empty').hidden=total>0;});
-  form.addEventListener('submit',event=>{event.preventDefault();if(!selected.size)return;const next=addCatalogItems(state,[...selected],{remember:$('#catalog-remember').checked});const current=getActiveTrip(state),updated=getActiveTrip(next);const added=updated.items.filter(i=>!current.items.some(old=>old.id===i.id)).length;const restored=updated.items.filter(i=>i.status==='pending'&&current.items.some(old=>old.id===i.id&&old.status==='skip')).length;const changed=added+restored;if(next===state){toast('清单未改变，请检查是否已达到容量上限。');return;}if(save(next,changed?`已补入或恢复 ${changed} 项${changed<selected.size?'，其余项目受清单容量限制':''}。`:'已记住提醒设置，原清单保留。')){filter='pending';packingStage='pack';closeModal();setTab('packing');}else{$('#catalog-error').textContent=saveProblem||'未能保存，当前选择已保留。';$('#catalog-error').hidden=false;}});
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    if(!selected.size)return;
+    const next=addCatalogItems(state,[...selected],{remember:$('#catalog-remember').checked});
+    const error=$('#catalog-error');
+    if(next===state){
+      error.textContent='清单未改变，请检查是否已达到容量上限。';
+      error.hidden=false;
+      return;
+    }
+    const result=additionResult(trip,getActiveTrip(next));
+    if(!save(next)){
+      error.textContent=saveProblem||'未能保存，当前选择已保留。';
+      error.hidden=false;
+      return;
+    }
+    closeModal();
+    showAdditions(trip.id,result,selected.size);
+  });
   update();
 }
 function tripsDialog(){showModal('我的出发记录',`<div>${[...state.trips].reverse().map(t=>{const {gear,checks}=getTripReadiness(t);return `<button class="trip-choice ${t.id===state.activeTripId?'active':''}" data-switch-trip="${esc(t.id)}"><div><h3>${esc(t.name)}</h3><p>${sportNames[t.sport]} · ${t.overnight?'过夜':'日归'} · 装备 ${gear.ready}/${gear.total} · 检查 ${checks.ready}/${checks.total}${gear.rental?` · ${gear.rental} 项待取`:''}</p></div>${icon(t.id===state.activeTripId?'check':'arrow',18)}</button>`;}).join('')}</div><button class="primary full-button" data-action="new-trip">${icon('plus',18)}再建一次出发</button>`);}
@@ -213,7 +262,22 @@ function itemDialog(id){
  $('#location-form')?.addEventListener('submit',event=>{event.preventDefault();const location=new FormData(event.currentTarget).get('location');const next=updateItemLocation(state,id,location);if(next===state){closeModal();return;}if(save(next,'收纳位置已更新。'))closeModal();});
  $('#quantity-form').addEventListener('submit',event=>{event.preventDefault();const f=new FormData(event.currentTarget),remember=f.has('remember');const next=updateItemQty(state,id,Number(f.get('qty')),{remember});const remembered=remember&&isItemRemembered(next,id);if(save(next,remembered?'数量已更新，以后也按这个数量提醒。':remember?'本次数量已更新；常用装备已满，未能保存下次默认数量。':'本次数量已更新。'))closeModal();});
 }
-function addItemDialog(){const addingCheck=packingStage==='checks';showModal(addingCheck?'还有什么要检查？':'还有什么要带？',`<form id="item-form"><div class="field"><label for="custom-name">${addingCheck?'检查项目':'装备名称'}</label><input id="custom-name" name="name" maxlength="80" placeholder="${addingCheck?'比如：确认雪票与租赁预约':'比如：备用雪镜镜片'}" required></div><div class="form-grid"><div class="field"><label for="custom-category">放在哪一组</label><select id="custom-category" name="category">${[...new Set(['滑行装备','穿戴','随身','过夜','可选护具',...GEAR_CATALOG.map(t=>t.category)])].map(c=>`<option ${addingCheck&&c==='出发检查'?'selected':''}>${esc(c)}</option>`).join('')}</select></div><div class="field"><label for="custom-qty">数量</label><input id="custom-qty" name="qty" type="number" inputmode="numeric" min="1" max="99" step="1" value="1" required></div></div><label class="inline-field"><input type="checkbox" name="remember" checked>以后每次出发也提醒我</label><p class="form-note">同名装备会更新现有数量，不会重复添加。</p><div class="form-actions"><button class="primary" type="submit">${addingCheck?'加入出发检查':'加入待装清单'}</button></div></form>`);$('#item-form').addEventListener('submit',event=>{event.preventDefault();const f=new FormData(event.currentTarget);const next=addCustomItem(state,{name:f.get('name').trim(),category:f.get('category'),qty:Number(f.get('qty'))},f.has('remember'));if(next===state){toast('未能添加，请检查名称或清单容量。');return;}if(save(next,'项目与数量已更新，请核对清单。')){filter='pending';packingStage=f.get('category')==='出发检查'?'checks':'pack';closeModal();setTab('packing');}});}
+function addItemDialog(){const addingCheck=packingStage==='checks';showModal(addingCheck?'还有什么要检查？':'还有什么要带？',`<form id="item-form"><div class="field"><label for="custom-name">${addingCheck?'检查项目':'装备名称'}</label><input id="custom-name" name="name" maxlength="80" placeholder="${addingCheck?'比如：确认雪票与租赁预约':'比如：备用雪镜镜片'}" required></div><div class="form-grid"><div class="field"><label for="custom-category">放在哪一组</label><select id="custom-category" name="category">${[...new Set(['滑行装备','穿戴','随身','过夜','可选护具',...GEAR_CATALOG.map(t=>t.category)])].map(c=>`<option ${addingCheck&&c==='出发检查'?'selected':''}>${esc(c)}</option>`).join('')}</select></div><div class="field"><label for="custom-qty">数量</label><input id="custom-qty" name="qty" type="number" inputmode="numeric" min="1" max="99" step="1" value="1" required></div></div><label class="inline-field"><input type="checkbox" name="remember" checked>以后每次出发也提醒我</label><p class="form-note">同名装备会更新现有数量，不会重复添加。</p><p id="item-error" class="photo-error" role="status" hidden></p><div class="form-actions"><button class="primary" type="submit">${addingCheck?'加入出发检查':'加入待装清单'}</button></div></form>`);
+  $('#item-form').addEventListener('submit',event=>{
+    event.preventDefault();
+    const f=new FormData(event.currentTarget),trip=getActiveTrip(state);
+    const next=addCustomItem(state,{name:f.get('name').trim(),category:f.get('category'),qty:Number(f.get('qty'))},f.has('remember'));
+    const result=additionResult(trip,getActiveTrip(next));
+    if(!result||!save(next)){
+      const error=$('#item-error');
+      error.textContent=!result?'未能添加，请检查名称或清单容量。':saveProblem||'未能保存，当前输入已保留。';
+      error.hidden=false;
+      return;
+    }
+    closeModal();
+    if(revealItem(trip.id,result.first))toast('项目与数量已更新，请核对清单。');
+  });
+}
 function garmentDialog(id,{continued=0,autoCutout=true}={}){
   const original=state.wardrobe.find(g=>g.id===id);let photo=original?.photo||'',cutout=original?.cutout||'',busy=false;
   showModal(original?'编辑这件装备':'加一件，上装备墙',`<form id="garment-form">${continued?`<p class="continued-note" role="status">${icon('check',16)}已连续添加 ${continued} 件，继续放下一件。</p>`:''}<label class="photo-upload ${cutout?'has-cutout':''}" id="photo-box"><span id="photo-preview">${photo?`<img src="${cutout||photo}" alt="装备预览">`:`${icon('camera',30)}<span>选一张装备照片</span>`}</span><input id="photo-file" type="file" accept="image/*" aria-label="选择装备照片"></label><label class="inline-field cutout-toggle"><input id="auto-cutout" type="checkbox" ${autoCutout?'checked':''}>选图后自动抠图，原照片保留</label><div class="cutout-controls"><button type="button" class="secondary" id="make-cutout" ${photo?'':'hidden'}>${icon('spark',16)}${cutout?'重新抠图':'自动抠图'}</button><button type="button" class="text-button" id="use-original" ${cutout?'':'hidden'}>恢复原图</button><button type="button" class="text-button" id="cancel-cutout" hidden>停止抠图</button><button type="button" class="text-button" id="clear-photo" ${photo?'':'hidden'}>移除照片</button></div><p class="cutout-progress" id="cutout-progress" role="status" hidden></p><p class="photo-error" id="photo-error" role="status"></p><div class="field"><label for="garment-name">名字</label><input id="garment-name" name="name" maxlength="80" placeholder="比如：Burton 绿色雪服" value="${esc(original?.name||'')}" required></div><div class="form-grid"><div class="field"><label for="garment-category">类别</label><select id="garment-category" name="category">${Object.entries(CATEGORIES).map(([key,label])=>`<option value="${key}" ${original?.category===key?'selected':''}>${label}</option>`).join('')}</select></div><div class="field"><label for="garment-color">主要颜色</label><select id="garment-color" name="color">${COLORS.map(c=>`<option value="${c.id}" ${original?.color===c.id?'selected':''}>${c.label}</option>`).join('')}</select></div></div><p class="form-note">照片在当前浏览器抠图；连接设备同步后，保存的照片会同步至你的私有空间。首次会加载抠图资源。建议单独平铺或挂起拍摄装备；上身照可能保留人物。背景简单更容易抠干净，不满意可以恢复原图。</p><p class="photo-error" id="garment-save-error" role="status" hidden></p><div class="form-actions garment-save-actions">${original?'<button type="button" class="danger" id="remove-garment">删除</button>':'<button type="submit" class="secondary" id="save-next-garment" name="intent" value="continue">保存并继续添加</button>'}<button type="submit" class="primary" id="save-garment">${original?'保存修改':'保存并上墙'}</button></div></form>`);
@@ -258,7 +322,7 @@ document.addEventListener('click',event=>{
  if(d.deleteOutfit){if(confirm('移除这套搭配？衣橱和已有装包记录会保留。')){const next=clone();next.outfits=next.outfits.filter(o=>o.id!==d.deleteOutfit);save(next,'搭配已移除。');}return;}
  if(d.removeTemplate){const next=clone();next.customTemplates=next.customTemplates.filter(t=>t.id!==d.removeTemplate);if(save(next,'以后不再自动加入，已有行程保留。'))dataDialog();return;}
  const actions={sync:()=>syncUI?.open(),'toggle-focus':togglePackingFocus,'packing-more':packingMoreDialog,
- 'new-trip':tripDialog,'reuse-trip':reuseTripDialog,trips:tripsDialog,catalog:catalogDialog,scenarios:()=>openScenarioDialog({getState:()=>state,showModal,closeModal,save,esc,onApplied:()=>{filter='pending';packingStage='pack';setTab('packing');}}),'add-item':addItemDialog,'add-garment':()=>garmentDialog(),'build-outfit':buildOutfitDialog,data:dataDialog,
+ 'new-trip':tripDialog,'reuse-trip':reuseTripDialog,trips:tripsDialog,catalog:catalogDialog,scenarios:()=>openScenarioDialog({getState:()=>state,showModal,closeModal,save,esc,getResult:additionResult,onApplied:showAdditions}),'add-item':addItemDialog,'add-garment':()=>garmentDialog(),'build-outfit':buildOutfitDialog,data:dataDialog,
  reset:()=>{if(modal.open)closeModal();if(confirm('重新核对当前行程？已装包和穿身上的装备恢复待装，已确认的出发检查也会重置；到场待取、本次不带和其他行程保留。'))changeTrip(trip=>trip.items.forEach(item=>{if(['packed','wearing'].includes(item.status))item.status='pending';}),'已重置，请重新核对装备与出发检查。');},
  export:()=>{download(damagedRaw||JSON.stringify(state,null,2),`雪前-备份-${new Date().toLocaleDateString('sv-SE')}.json`);toast('已发起导出，请保存在文件中。');},
  import:()=>$('#import-file').click(),
