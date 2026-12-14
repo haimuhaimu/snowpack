@@ -4,8 +4,8 @@ import {mountSyncUI} from './sync-ui.mjs?v=sync-v1';
 import {SYNC_ENDPOINT} from './sync-config.mjs?v=sync-v1';
 import {icon} from './icons.mjs?v=alpine-v7.1';
 import {openScenarioDialog} from './scenarios-ui.mjs?v=packing-arrival-v1';
-import { CATEGORIES, COLORS, STATUS_LABELS, uid, createInitialState, createTrip, getActiveTrip, setItemStatus, updateItemQty, updateItemLocation, PACKING_LOCATIONS, addCustomItem, addGarmentsToTrip, addOutfitToTrip, suggestOutfits, validateState, GEAR_GROUPS, GEAR_CATALOG, getCatalogItems, catalogItemInTrip, addCatalogItems, addBoardPiece, addAllWardrobeToBoard, removeGarment, duplicateTrip, isItemRemembered, saveBoardOutfit, loadOutfitBoard } from './core.mjs?v=wardrobe-v1';
-import {renderBoard,mountBoard,requestBoardFit} from './board.mjs?v=wardrobe-v1';
+import { CATEGORIES, COLORS, STATUS_LABELS, uid, createInitialState, createTrip, getActiveTrip, setItemStatus, updateItemQty, updateItemLocation, PACKING_LOCATIONS, addCustomItem, addGarmentsToTrip, refreshTripGarment, wardrobeItemDetails, addOutfitToTrip, suggestOutfits, validateState, GEAR_GROUPS, GEAR_CATALOG, getCatalogItems, catalogItemInTrip, addCatalogItems, addBoardPiece, addAllWardrobeToBoard, removeGarment, duplicateTrip, isItemRemembered, saveBoardOutfit, loadOutfitBoard } from './core.mjs?v=trip-gear-v1';
+import {renderBoard,mountBoard,requestBoardFit} from './board.mjs?v=trip-gear-v1';
 import {createBoardHistory,recordBoardChange,travelBoardHistory,makeStatusUndo,undoItemStatus} from './history.mjs?v=alpine-v7.1';
 import {getTripReadiness,packingAdditions,packingViewFor} from './journey.mjs?v=packing-arrival-v1';
 
@@ -50,9 +50,26 @@ function save(next, message='', options={}) {
     return false;
   }
   if(!options.fromCloud&&!options.replaceLocal){
-    try{const raw=localStorage.getItem(KEY);if(raw===null&&lastLocalRaw!==null)throw Error();if(raw!==lastLocalRaw&&raw){const disk=JSON.parse(raw);if(!validateState(disk))throw Error();{const base=lastLocalRaw?JSON.parse(lastLocalRaw):state;const merged=mergeStates(base,next,disk);if(!merged.state){return fail('另一窗口修改了相同内容，未覆盖任何记录。请先保留当前输入，关闭后重新核对。');}next=merged.state;options={...options,clearHistory:true};}}}
+    try{
+      const raw=localStorage.getItem(KEY);
+      if(raw===null&&lastLocalRaw!==null)throw Error();
+      if(raw!==lastLocalRaw&&raw){
+        const disk=JSON.parse(raw);
+        if(!validateState(disk))throw Error();
+        if(options.refreshGarmentId && disk.activeTripId!==next.activeTripId){
+          return fail('另一窗口已切换行程，本次修改未保存。请先保留输入，关闭后核对当前行程再编辑。');
+        }
+        const base=lastLocalRaw?JSON.parse(lastLocalRaw):state;
+        const merged=mergeStates(base,next,disk);
+        if(!merged.state)return fail('另一窗口修改了相同内容，未覆盖任何记录。请先保留当前输入，关闭后重新核对。');
+        next=merged.state;
+        options={...options,clearHistory:true};
+      }
+    }
     catch{return fail('另一窗口的记录暂时无法核对，这次修改尚未保存。');}
   }
+  // A second tab may have just packed this garment. Use the merged row and wardrobe details, then save once.
+  if(options.refreshGarmentId)next=refreshTripGarment(next,options.refreshGarmentId);
   next=prepareBoard(next);
   saveProblem='';
   if(storageProblem)return fail('请先处理本机记录，再继续修改。');
@@ -314,7 +331,17 @@ function addItemDialog(){const addingCheck=packingStage==='checks';showModal(add
 }
 function garmentDialog(id,{continued=0,autoCutout=true}={}){
   const original=state.wardrobe.find(g=>g.id===id);let photo=original?.photo||'',cutout=original?.cutout||'',busy=false;
-  showModal(original?'编辑这件装备':'加一件，上装备墙',`<form id="garment-form">${continued?`<p class="continued-note" role="status">${icon('check',16)}已连续添加 ${continued} 件，继续放下一件。</p>`:''}<label class="photo-upload ${cutout?'has-cutout':''}" id="photo-box"><span id="photo-preview">${photo?`<img src="${cutout||photo}" alt="装备预览">`:`${icon('camera',30)}<span>选一张装备照片</span>`}</span><input id="photo-file" type="file" accept="image/*" aria-label="选择装备照片"></label><label class="inline-field cutout-toggle"><input id="auto-cutout" type="checkbox" ${autoCutout?'checked':''}>选图后自动抠图，原照片保留</label><div class="cutout-controls"><button type="button" class="secondary" id="make-cutout" ${photo?'':'hidden'}>${icon('spark',16)}${cutout?'重新抠图':'自动抠图'}</button><button type="button" class="text-button" id="use-original" ${cutout?'':'hidden'}>恢复原图</button><button type="button" class="text-button" id="cancel-cutout" hidden>停止抠图</button><button type="button" class="text-button" id="clear-photo" ${photo?'':'hidden'}>移除照片</button></div><p class="cutout-progress" id="cutout-progress" role="status" hidden></p><p class="photo-error" id="photo-error" role="status"></p><div class="field"><label for="garment-name">名字</label><input id="garment-name" name="name" maxlength="80" placeholder="比如：Burton 绿色雪服" value="${esc(original?.name||'')}" required></div><div class="form-grid"><div class="field"><label for="garment-category">类别</label><select id="garment-category" name="category">${Object.entries(CATEGORIES).map(([key,label])=>`<option value="${key}" ${original?.category===key?'selected':''}>${label}</option>`).join('')}</select></div><div class="field"><label for="garment-color">主要颜色</label><select id="garment-color" name="color">${COLORS.map(c=>`<option value="${c.id}" ${original?.color===c.id?'selected':''}>${c.label}</option>`).join('')}</select></div></div><p class="form-note">照片在当前浏览器抠图；连接设备同步后，保存的照片会同步至你的私有空间。首次会加载抠图资源。建议单独平铺或挂起拍摄装备；上身照可能保留人物。背景简单更容易抠干净，不满意可以恢复原图。</p><p class="photo-error" id="garment-save-error" role="alert" hidden></p><div class="form-actions garment-save-actions">${original?'<button type="button" class="danger" id="remove-garment">删除</button>':'<button type="submit" class="secondary" id="save-next-garment" name="intent" value="continue">保存并继续添加</button>'}<button type="submit" class="primary" id="save-garment">${original?'保存修改':'保存并上墙'}</button></div></form>`);
+  const trip=getActiveTrip(state);
+  const row=original && trip.items.find(item=>item.source==='wardrobe' && item.wardrobeId===id);
+  const stale=row && (row.name!==original.name || row.category!==wardrobeItemDetails(original).category || (row.slot && row.slot!==original.category));
+  const repair=stale?`<label class="inline-field" id="refresh-trip"><input type="checkbox" name="refreshTrip"><span>用衣橱信息更新「${esc(trip.name)}」中的「${esc(row.name)} · ${esc(CATEGORIES[row.slot]||row.category)}」</span></label>`:'';
+  const changeNote=row?`<p class="form-note" id="trip-edit-note" hidden>保存后将更新「${esc(trip.name)}」中这件装备的名字和类别，装包状态不变。</p>`:'';
+  showModal(original?'编辑这件装备':'加一件，上装备墙',`<form id="garment-form">${continued?`<p class="continued-note" role="status">${icon('check',16)}已连续添加 ${continued} 件，继续放下一件。</p>`:''}<label class="photo-upload ${cutout?'has-cutout':''}" id="photo-box"><span id="photo-preview">${photo?`<img src="${cutout||photo}" alt="装备预览">`:`${icon('camera',30)}<span>选一张装备照片</span>`}</span><input id="photo-file" type="file" accept="image/*" aria-label="选择装备照片"></label><label class="inline-field cutout-toggle"><input id="auto-cutout" type="checkbox" ${autoCutout?'checked':''}>选图后自动抠图，原照片保留</label><div class="cutout-controls"><button type="button" class="secondary" id="make-cutout" ${photo?'':'hidden'}>${icon('spark',16)}${cutout?'重新抠图':'自动抠图'}</button><button type="button" class="text-button" id="use-original" ${cutout?'':'hidden'}>恢复原图</button><button type="button" class="text-button" id="cancel-cutout" hidden>停止抠图</button><button type="button" class="text-button" id="clear-photo" ${photo?'':'hidden'}>移除照片</button></div><p class="cutout-progress" id="cutout-progress" role="status" hidden></p><p class="photo-error" id="photo-error" role="status"></p><div class="field"><label for="garment-name">名字</label><input id="garment-name" name="name" maxlength="80" placeholder="比如：Burton 绿色雪服" value="${esc(original?.name||'')}" required></div><div class="form-grid"><div class="field"><label for="garment-category">类别</label><select id="garment-category" name="category">${Object.entries(CATEGORIES).map(([key,label])=>`<option value="${key}" ${original?.category===key?'selected':''}>${label}</option>`).join('')}</select></div><div class="field"><label for="garment-color">主要颜色</label><select id="garment-color" name="color">${COLORS.map(c=>`<option value="${c.id}" ${original?.color===c.id?'selected':''}>${c.label}</option>`).join('')}</select></div></div>${repair}${changeNote}<p class="form-note">照片在当前浏览器抠图；连接设备同步后，保存的照片会同步至你的私有空间。首次会加载抠图资源。建议单独平铺或挂起拍摄装备；上身照可能保留人物。背景简单更容易抠干净，不满意可以恢复原图。</p><p class="photo-error" id="garment-save-error" role="alert" hidden></p><div class="form-actions garment-save-actions">${original?'<button type="button" class="danger" id="remove-garment">删除</button>':'<button type="submit" class="secondary" id="save-next-garment" name="intent" value="continue">保存并继续添加</button>'}<button type="submit" class="primary" id="save-garment">${original?'保存修改':'保存并上墙'}</button></div></form>`);
+  if(row)$('#garment-form').addEventListener('input',()=>{
+    const changed=$('#garment-name').value.trim()!==original.name || $('#garment-category').value!==original.category;
+    if(stale)$('#refresh-trip').hidden=changed;
+    $('#trip-edit-note').hidden=!changed;
+  });
   function showPhoto(){if(!modal.open)return;$('#photo-preview').innerHTML=photo?`<img src="${cutout||photo}" alt="装备预览">`:`${icon('camera',30)}<span>选一张装备照片</span>`;$('#photo-box').classList.toggle('has-cutout',Boolean(cutout));$('#clear-photo').hidden=!photo;$('#make-cutout').hidden=!photo;$('#make-cutout').textContent=cutout?'重新抠图':'自动抠图';$('#use-original').hidden=!cutout;}
   function setBusy(value){busy=value;$('#save-garment').disabled=value;if($('#save-next-garment'))$('#save-next-garment').disabled=value;$('#make-cutout').disabled=value;$('#cancel-cutout').hidden=!value;}
   async function runCutout(){if(!photo||busy)return;const source=photo,request=++photoToken;activeCutout?.abort();const task=new AbortController();activeCutout=task;setBusy(true);$('#photo-error').textContent='';$('#cutout-progress').hidden=false;$('#cutout-progress').textContent='正在准备本地抠图…';try{const {removeBackground}=await import('./cutout.mjs?v=alpine-v7.1');if(task.signal.aborted)return;const result=await removeBackground(source,{signal:task.signal,onProgress:message=>{if(request===photoToken&&modal.open)$('#cutout-progress').textContent=message;}});if(request!==photoToken||!modal.open||photo!==source)return;if(result.length>1500000)throw new Error('抠图结果太大，原图仍然保留。可以换一张背景更简单的照片。');cutout=result;showPhoto();$('#cutout-progress').textContent='抠图完成，保存后就能作为贴纸摆放。';}catch(error){if(request===photoToken&&modal.open){$('#cutout-progress').hidden=true;if(error.name!=='AbortError')$('#photo-error').textContent=error.message||'这次抠图没完成，原照片仍保留，可以重试。';}}finally{if(request===photoToken&&modal.open){setBusy(false);activeCutout=null;}}}
@@ -336,8 +363,9 @@ function garmentDialog(id,{continued=0,autoCutout=true}={}){
     else{next.wardrobe.push(garment);next=addBoardPiece(next,garment.id);}
     const keepAdding=!original&&event.submitter?.value==='continue',nextAuto=$('#auto-cutout').checked;
     const inList=tab==='wardrobe'&&wardrobeView==='list';
-    const message=original?'装备已更新，画板位置保留。':'已保存并贴上装备墙。';
-    if(!save(next,message,{errorForm:form,deferRender:inList}))return;
+    const refreshTrip=original && (original.name!==name || original.category!==garment.category || (stale && f.get('refreshTrip')));
+    const message=!original?'已保存并贴上装备墙。':row && refreshTrip?'已更新本次清单，装包状态保留。':'装备已更新，画板位置保留。';
+    if(!save(next,message,{errorForm:form,deferRender:inList,refreshGarmentId:refreshTrip?id:null}))return;
     if(inList){
       if(garmentFilter!=='all')garmentFilter=garment.category;
       render();
